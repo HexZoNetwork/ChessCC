@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chess AI AlphaCC - Web Interface</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            min-height: 100vh;
+        }
+        .chess-container {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            padding: 30px;
+            margin: 20px auto;
+            max-width: 1200px;
+        }
+        .chess-board {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            border: 3px solid #8B4513;
+            width: 400px;
+            height: 400px;
+            margin: 0 auto;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+        }
+        .square {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 30px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .square:hover {
+            background-color: rgba(255, 255, 0, 0.3) !important;
+        }
+        .square.white { background-color: #f0d9b5; }
+        .square.black { background-color: #b58863; }
+        .square.selected { background-color: #ffff00 !important; box-shadow: inset 0 0 10px rgba(0,0,0,0.5); }
+        .square.possible-move { background-color: rgba(0, 255, 0, 0.3) !important; }
+        .piece { font-size: 35px; text-shadow: 1px 1px 2px rgba(0,0,0,0.5); }
+        .controls { margin-top: 20px; text-align: center; }
+        .btn-custom {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            border: none;
+            color: white;
+            padding: 12px 30px;
+            border-radius: 25px;
+            font-weight: bold;
+            transition: all 0.3s ease;
+            margin: 5px;
+        }
+        .btn-custom:hover { transform: translateY(-2px); box-shadow: 0 10px 20px rgba(0,0,0,0.2); color: white; }
+        .status {
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            font-weight: bold;
+            text-align: center;
+        }
+        .move-history {
+            max-height: 300px;
+            overflow-y: auto;
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 10px;
+            padding: 15px;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid">
+        <div class="chess-container">
+            <h1 class="text-center mb-4">
+                <i class="fas fa-chess-king text-warning"></i>
+                Chess AI AlphaCC
+                <i class="fas fa-robot text-primary"></i>
+            </h1>
+
+            <div class="row">
+                <div class="col-md-8">
+                    <div id="chess-board" class="chess-board"></div>
+                    <div class="controls">
+                        <button id="new-game-btn" class="btn btn-custom">
+                            <i class="fas fa-plus"></i> New Game
+                        </button>
+                        <button id="ai-move-btn" class="btn btn-custom">
+                            <i class="fas fa-brain"></i> AI Move
+                        </button>
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div id="status" class="status">
+                        <i class="fas fa-info-circle"></i>
+                        Click "New Game" to start playing against AlphaCC!
+                    </div>
+
+                    <div class="move-history">
+                        <h5><i class="fas fa-history"></i> Move History</h5>
+                        <div id="move-list" class="list-group list-group-flush"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Chess piece Unicode symbols
+        const pieces = {
+            'P': '♙', 'N': '♘', 'B': '♗', 'R': '♜', 'Q': '♕', 'K': '♚',
+            'p': '♟', 'n': '♞', 'b': '♝', 'r': '♖', 'q': '♛', 'k': '♔'
+        };
+
+        let currentGame = null;
+        let selectedSquare = null;
+        let possibleMoves = [];
+
+        // Initialize board
+        function createBoard() {
+            const board = document.getElementById('chess-board');
+            board.innerHTML = '';
+
+            for (let row = 0; row < 8; row++) {
+                for (let col = 0; col < 8; col++) {
+                    const square = document.createElement('div');
+                    square.className = 'square ' + ((row + col) % 2 === 0 ? 'white' : 'black');
+                    square.dataset.square = String.fromCharCode(97 + col) + (8 - row);
+                    square.addEventListener('click', onSquareClick);
+                    board.appendChild(square);
+                }
+            }
+        }
+
+        // Update board display
+        function updateBoard(fen) {
+            const squares = document.querySelectorAll('.square');
+            squares.forEach(square => square.innerHTML = '');
+
+            if (!fen) return;
+
+            const [piecePlacement] = fen.split(' ');
+            const rows = piecePlacement.split('/');
+
+            rows.forEach((row, rowIndex) => {
+                let colIndex = 0;
+                for (let char of row) {
+                    if (char >= '1' && char <= '8') {
+                        colIndex += parseInt(char);
+                    } else {
+                        const squareIndex = rowIndex * 8 + colIndex;
+                        if (squareIndex < squares.length) {
+                            squares[squareIndex].innerHTML = '<span class="piece">' + (pieces[char] || char) + '</span>';
+                        }
+                        colIndex++;
+                    }
+                }
+            });
+        }
+
+        // Handle square clicks
+        function onSquareClick(event) {
+            const square = event.currentTarget;
+            const squareName = square.dataset.square;
+
+            if (selectedSquare) {
+                const fromSquare = selectedSquare.dataset.square;
+                const toSquare = squareName;
+                const move = fromSquare + toSquare;
+
+                makeMove(move);
+                selectedSquare.classList.remove('selected');
+                selectedSquare = null;
+                clearPossibleMoves();
+            } else {
+                if (square.querySelector('.piece')) {
+                    selectedSquare = square;
+                    square.classList.add('selected');
+                }
+            }
+        }
+
+        // Clear possible moves highlighting
+        function clearPossibleMoves() {
+            document.querySelectorAll('.possible-move').forEach(el => {
+                el.classList.remove('possible-move');
+            });
+            possibleMoves = [];
+        }
+
+        // Make a move
+        function makeMove(move) {
+            if (!currentGame) return;
+
+            fetch('/api/make_move', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ game_id: 'web_game', move: move })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    updateGameState(data);
+                    addMoveToHistory(move);
+                } else {
+                    showStatus('Invalid move: ' + data.error, 'danger');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                showStatus('Error making move', 'danger');
+            });
+        }
+
+        // Request AI move
+        function requestAIMove() {
+            if (!currentGame) return;
+
+            showStatus('AI is thinking...', 'info');
+            document.getElementById('ai-move-btn').disabled = true;
+
+            fetch('/api/ai_move', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ game_id: 'web_game', simulations: 400 })
+            })
+            .then(response => response.json())
+            .then(data => {
+                document.getElementById('ai-move-btn').disabled = false;
+
+                if (data.success) {
+                    updateGameState(data);
+                    addMoveToHistory(data.move);
+                    showStatus('AI played: ' + data.move, 'success');
+                } else {
+                    showStatus('AI error: ' + data.error, 'danger');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                document.getElementById('ai-move-btn').disabled = false;
+                showStatus('Error getting AI move', 'danger');
+            });
+        }
+
+        // Update game state
+        function updateGameState(data) {
+            currentGame = data;
+            updateBoard(data.fen);
+
+            if (data.game_over) {
+                let result = data.result;
+                if (result === '1-0') result = 'White wins!';
+                else if (result === '0-1') result = 'Black wins!';
+                else result = 'Draw!';
+                showStatus('Game Over: ' + result, 'warning');
+            } else {
+                const turn = data.turn === 'white' ? 'White' : 'Black';
+                showStatus(turn + ' to move', 'info');
+            }
+        }
+
+        // Add move to history
+        function addMoveToHistory(move) {
+            const moveList = document.getElementById('move-list');
+            const moveItem = document.createElement('div');
+            moveItem.className = 'list-group-item';
+            moveItem.textContent = move;
+            moveList.appendChild(moveItem);
+            moveList.scrollTop = moveList.scrollHeight;
+        }
+
+        // Show status message
+        function showStatus(message, type = 'info') {
+            const status = document.getElementById('status');
+            status.className = `status alert alert-${type}`;
+            status.innerHTML = `<i class="fas fa-info-circle"></i> ${message}`;
+        }
+
+        // New game
+        function newGame() {
+            fetch('/api/new_game', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    game_id: 'web_game',
+                    player_color: 'white',
+                    language: 'en'
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    currentGame = data;
+                    updateBoard(data.fen);
+                    document.getElementById('move-list').innerHTML = '';
+                    showStatus('New game started! White to move.', 'success');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                showStatus('Error starting new game', 'danger');
+            });
+        }
+
+        // Event listeners
+        document.getElementById('new-game-btn').addEventListener('click', newGame);
+        document.getElementById('ai-move-btn').addEventListener('click', requestAIMove);
+
+        // Initialize
+        createBoard();
+        showStatus('Welcome to Chess AI AlphaCC! Click "New Game" to start.', 'info');
+    </script>
+</body>
+</html>

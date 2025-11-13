@@ -1,0 +1,16 @@
+{
+  "total_games": 0,
+  "total_positions": 0,
+  "last_updated": "2025-11-13T14:14:20.029694",
+  "stockfish_depth": 18,
+  "features": [
+    "fen",
+    "board_tensor",
+    "move",
+    "reward",
+    "stockfish_eval",
+    "stockfish_move",
+    "game_id",
+    "move_number"
+  ]
+}
