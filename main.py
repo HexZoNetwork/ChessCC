@@ -59,330 +59,116 @@ else:
 MODEL_PATH = "ChessAI_AlphaCC_optimized.pth"
 STOCKFISH_BOOK_PATH = "stockfish_book.json"
 
-# ---------- MODEL (Optimized Neural Network with Balanced Architecture) ----------
-class ChessNet(nn.Module):
-    """Optimized ChessNet with balanced architecture for better performance and stability."""
+# ---------- MODEL (AlphaZero-inspired, trainable architecture) ----------
+class ResidualBlock(nn.Module):
+    """A residual block with two convolutional layers."""
+    def __init__(self, in_channels, out_channels, stride=1):
+        super().__init__()
+        self.conv1 = nn.Conv2d(in_channels, out_channels, kernel_size=3, stride=stride, padding=1, bias=False)
+        self.bn1 = nn.BatchNorm2d(out_channels)
+        self.relu = nn.ReLU(inplace=True)
+        self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, stride=1, padding=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(out_channels)
+        self.shortcut = nn.Sequential()
+        if stride != 1 or in_channels != out_channels:
+            self.shortcut = nn.Sequential(
+                nn.Conv2d(in_channels, out_channels, kernel_size=1, stride=stride, bias=False),
+                nn.BatchNorm2d(out_channels)
+            )
 
+    def forward(self, x):
+        identity = self.shortcut(x)
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        out += identity
+        return self.relu(out)
+
+class ChessNet(nn.Module):
+    """A powerful and trainable neural network for chess, inspired by AlphaZero."""
     def __init__(self):
         super().__init__()
-        # Use configuration values
+        # Configuration
+        input_channels = 18  # 6 pieces * 2 players + 6 other features
         conv_channels = config.model.conv_channels
-        attention_heads = config.model.attention_heads
-        dense_units = config.model.dense_units
-        dropout_rate = config.model.dropout_rate
+        num_blocks = 8  # A deep network
 
-        # Convolutional layers with reasonable depth
-        self.conv1 = nn.Conv2d(16, conv_channels, kernel_size=3, padding=1)
-        self.conv2 = nn.Conv2d(conv_channels, conv_channels * 2, kernel_size=3, padding=1)
-        self.conv3 = nn.Conv2d(conv_channels * 2, conv_channels * 4, kernel_size=3, padding=1)
-        self.pool = nn.AdaptiveAvgPool2d((1, 1))
+        # Initial convolutional layer
+        self.conv_in = nn.Conv2d(input_channels, conv_channels, kernel_size=3, padding=1)
+        self.bn_in = nn.BatchNorm2d(conv_channels)
 
-        # Multi-head attention for positional understanding
-        self.positional_attention = nn.MultiheadAttention(
-            embed_dim=conv_channels * 4,
-            num_heads=attention_heads,
-            batch_first=True
+        # Residual tower
+        self.res_layers = nn.ModuleList(
+            [ResidualBlock(conv_channels, conv_channels) for _ in range(num_blocks)]
         )
 
-        # Transformer layers with balanced capacity
-        self.transformer_layers = config.model.transformer_layers
-        self.transformers = nn.ModuleList([
-            nn.TransformerEncoderLayer(
-                d_model=conv_channels * 4,
-                nhead=attention_heads,
-                dim_feedforward=conv_channels * 8,
-                batch_first=True,
-                dropout=dropout_rate
-            ) for _ in range(self.transformer_layers)
-        ])
+        # Policy Head
+        self.policy_conv = nn.Conv2d(conv_channels, 2, kernel_size=1)
+        self.policy_bn = nn.BatchNorm2d(2)
+        self.policy_fc = nn.Linear(2 * 8 * 8, 4096)  # 64 squares * 64 moves
 
-        # Dense layers with progressive reduction
-        self.dense1 = nn.Linear(conv_channels * 4 + 144, dense_units)
-        self.dense2 = nn.Linear(dense_units, dense_units // 2)
-        self.dense3 = nn.Linear(dense_units // 2, dense_units // 4)
-        self.dense4 = nn.Linear(dense_units // 4, 512)
-        self.dense5 = nn.Linear(512, 1)  # Value head
-
-        # Policy head for move probabilities
-        self.policy_head = nn.Linear(512, 4096)  # Reasonable policy space
-
-        # Regularization
-        self.dropout = nn.Dropout(dropout_rate)
-        self.layer_norm = nn.LayerNorm(512)
-
-        # Endgame integration
-        self.endgame_net = nn.Linear(144, 256)
+        # Value Head
+        self.value_conv = nn.Conv2d(conv_channels, 1, kernel_size=1)
+        self.value_bn = nn.BatchNorm2d(1)
+        self.value_fc1 = nn.Linear(8 * 8, 256)
+        self.value_fc2 = nn.Linear(256, 1)
 
         logger.info(f"ChessNet initialized with {sum(p.numel() for p in self.parameters())} parameters")
 
     def forward(self, x):
-        # Quantum-inspired spatial processing with fractal convolutions
-        x_spatial = x[:, :1024].view(-1, 16, 8, 8)
-        x_spatial = F.relu(self.conv1(x_spatial))
-        x_spatial = F.relu(self.conv2(x_spatial))
-        x_spatial = F.relu(self.conv3(x_spatial))
-        x_spatial = F.relu(self.conv4(x_spatial))
-        x_spatial = F.relu(self.conv5(x_spatial))  # Ultra-deep processing
-        x_spatial = self.pool(x_spatial).view(-1, 2048)
+        # Reshape input to a stack of 8x8 planes
+        x = x.view(-1, 18, 8, 8)
 
-        # Multi-concept attention processing
-        x_spatial = x_spatial.unsqueeze(1)  # Add sequence dimension
+        # Initial convolution
+        x = F.relu(self.bn_in(self.conv_in(x)))
 
-        # Positional understanding attention
-        pos_attn, _ = self.positional_attention(x_spatial, x_spatial, x_spatial)
-        x_spatial = self.layer_norm1(x_spatial + pos_attn)
+        # Residual tower
+        for res_layer in self.res_layers:
+            x = res_layer(x)
 
-        # Ultra-deep transformer processing
-        x_spatial = self.transformer1(x_spatial)
-        x_spatial = self.transformer2(x_spatial)
-        x_spatial = self.transformer3(x_spatial)
-        x_spatial = self.transformer4(x_spatial)
+        # Policy Head
+        policy = F.relu(self.policy_bn(self.policy_conv(x)))
+        policy = policy.view(-1, 2 * 8 * 8)
+        policy_logits = self.policy_fc(policy)
 
-        # Tactical and strategic attention layers
-        tact_attn, _ = self.tactical_attention(x_spatial, x_spatial, x_spatial)
-        x_spatial = self.layer_norm1(x_spatial + tact_attn)
-
-        strat_attn, _ = self.strategic_attention(x_spatial, x_spatial, x_spatial)
-        x_spatial = self.layer_norm1(x_spatial + strat_attn)
-
-        x_spatial = x_spatial.squeeze(1)
-
-        # Advanced residual connection
-        x_spatial = x_spatial + self.residual1(x_spatial)
-
-        # Other features with endgame integration
-        x_other = x[:, 1024:]
-        x_endgame = self.endgame_net(x_other)  # Endgame tablebase features
-        x_combined = torch.cat([x_spatial, x_other, x_endgame], dim=1)
-
-        # Quantum-inspired dense processing
-        x_combined = F.relu(self.dense1(x_combined))
-        x_combined = self.dropout(x_combined)
-        x_combined = F.relu(self.dense2(x_combined))
-        x_combined = self.dropout(x_combined)
-        x_combined = F.relu(self.dense3(x_combined))
-        x_combined = self.dropout(x_combined)
-        x_combined = F.relu(self.dense4(x_combined))
-        x_combined = self.dropout(x_combined)
-
-        # Pattern recognition processing
-        pattern_features = []
-        for pattern_net in self.pattern_nets:
-            pattern_feat = F.relu(pattern_net(x_spatial))
-            pattern_features.append(pattern_feat)
-        x_patterns = torch.cat(pattern_features, dim=1)
-
-        # Combine with main features
-        x_combined = torch.cat([x_combined, x_patterns], dim=1)
-
-        # Advanced residual connections
-        x_combined = self.layer_norm2(x_combined + self.residual2(x_combined[:4096]))
-
-        x_combined = F.relu(self.dense5(x_combined))
-        x_combined = self.dropout(x_combined)
-        x_combined = F.relu(self.dense6(x_combined))
-        x_combined = self.dropout(x_combined)
-
-        # Meta-learning and final processing
-        meta_features = self.meta_net(x_combined)
-        x_combined = torch.cat([x_combined, meta_features], dim=1)
-
-        # Final residual and normalization
-        x_combined = self.layer_norm3(x_combined + self.residual3(x_combined[:1024]))
-        x_combined = self.layer_norm4(x_combined + self.residual4(x_combined[:512]))
-
-        # Quantum-precise value head
-        value = torch.tanh(self.dense7(x_combined))
-
-        # Infinite-precision policy head
-        policy_logits = self.policy_head(x_combined)
+        # Value Head
+        value = F.relu(self.value_bn(self.value_conv(x)))
+        value = value.view(-1, 8 * 8)
+        value = F.relu(self.value_fc1(value))
+        value = torch.tanh(self.value_fc2(value))
 
         return value, policy_logits
 
-# ---------- PIECE-SQUARE TABLES ----------
-PST = {
-    chess.PAWN: np.array([
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [50, 50, 50, 50, 50, 50, 50, 50],
-        [10, 10, 20, 30, 30, 20, 10, 10],
-        [5, 5, 10, 25, 25, 10, 5, 5],
-        [0, 0, 0, 20, 20, 0, 0, 0],
-        [5, -5, -10, 0, 0, -10, -5, 5],
-        [5, 10, 10, -20, -20, 10, 10, 5],
-        [0, 0, 0, 0, 0, 0, 0, 0]
-    ]),
-    chess.KNIGHT: np.array([
-        [-50, -40, -30, -30, -30, -30, -40, -50],
-        [-40, -20, 0, 0, 0, 0, -20, -40],
-        [-30, 0, 10, 15, 15, 10, 0, -30],
-        [-30, 5, 15, 20, 20, 15, 5, -30],
-        [-30, 0, 15, 20, 20, 15, 0, -30],
-        [-30, 5, 10, 15, 15, 10, 5, -30],
-        [-40, -20, 0, 5, 5, 0, -20, -40],
-        [-50, -40, -30, -30, -30, -30, -40, -50]
-    ]),
-    chess.BISHOP: np.array([
-        [-20, -10, -10, -10, -10, -10, -10, -20],
-        [-10, 0, 0, 0, 0, 0, 0, -10],
-        [-10, 0, 5, 10, 10, 5, 0, -10],
-        [-10, 5, 5, 10, 10, 5, 5, -10],
-        [-10, 0, 10, 10, 10, 10, 0, -10],
-        [-10, 10, 10, 10, 10, 10, 10, -10],
-        [-10, 5, 0, 0, 0, 0, 5, -10],
-        [-20, -10, -10, -10, -10, -10, -10, -20]
-    ]),
-    chess.ROOK: np.array([
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [5, 10, 10, 10, 10, 10, 10, 5],
-        [-5, 0, 0, 0, 0, 0, 0, -5],
-        [-5, 0, 0, 0, 0, 0, 0, -5],
-        [-5, 0, 0, 0, 0, 0, 0, -5],
-        [-5, 0, 0, 0, 0, 0, 0, -5],
-        [-5, 0, 0, 0, 0, 0, 0, -5],
-        [0, 0, 0, 5, 5, 0, 0, 0]
-    ]),
-    chess.QUEEN: np.array([
-        [-20, -10, -10, -5, -5, -10, -10, -20],
-        [-10, 0, 0, 0, 0, 0, 0, -10],
-        [-10, 0, 5, 5, 5, 5, 0, -10],
-        [-5, 0, 5, 5, 5, 5, 0, -5],
-        [0, 0, 5, 5, 5, 5, 0, -5],
-        [-10, 5, 5, 5, 5, 5, 0, -10],
-        [-10, 0, 5, 0, 0, 0, 0, -10],
-        [-20, -10, -10, -5, -5, -10, -10, -20]
-    ]),
-    chess.KING: np.array([
-        [-30, -40, -40, -50, -50, -40, -40, -30],
-        [-30, -40, -40, -50, -50, -40, -40, -30],
-        [-30, -40, -40, -50, -50, -40, -40, -30],
-        [-30, -40, -40, -50, -50, -40, -40, -30],
-        [-20, -30, -30, -40, -40, -30, -30, -20],
-        [-10, -20, -20, -20, -20, -20, -20, -10],
-        [20, 20, 0, 0, 0, 0, 20, 20],
-        [20, 30, 10, 0, 0, 10, 30, 20]
-    ])
-}
+# ---------- BOARD TO TENSOR (efficient bitboard representation) ----------
+def board_to_tensor(board: chess.Board) -> np.ndarray:
+    """
+    Converts a chess.Board object to a 18x8x8 tensor representation.
+    """
+    tensor = np.zeros((18, 8, 8), dtype=np.float32)
 
-# ---------- BOARD TO TENSOR (ultra-enhanced with endgame tables and advanced tactics) ----------
-def board_to_tensor(board):
-    arr = np.zeros(1400, dtype=np.float32)  # Further increased for endgame and advanced features
-    idx = 0
-    # Piece positions with PST
-    for color in [chess.WHITE, chess.BLACK]:
-        sign = 1 if color == board.turn else -1
-        for piece_type in chess.PIECE_TYPES:
-            for sq in board.pieces(piece_type, color):
-                rank, file = chess.square_rank(sq), chess.square_file(sq)
-                pst_val = PST[piece_type][rank if color == chess.WHITE else 7 - rank][file]
-                arr[idx] = sign * (piece_type * 10 + pst_val / 100.0)
-                idx += 1
-    # Attack and defense maps (8x8 for each)
-    for color in [chess.WHITE, chess.BLACK]:
-        for sq in chess.SQUARES:
-            attackers = len(board.attackers(color, sq))
-            defenders = len(board.attackers(not color, sq))
-            arr[idx] = attackers / 10.0
-            idx += 1
-            arr[idx] = defenders / 10.0
-            idx += 1
-    # King safety and mobility
-    for color in [chess.WHITE, chess.BLACK]:
-        king_sq = board.king(color)
-        if king_sq is not None:
-            attackers = len(board.attackers(not color, king_sq))
-            defenders = len(board.attackers(color, king_sq))
-            mobility = len(list(board.legal_moves))  # Approximate king mobility
-            arr[idx] = attackers / 5.0
-            idx += 1
-            arr[idx] = defenders / 5.0
-            idx += 1
-            arr[idx] = mobility / 30.0  # Normalize
-            idx += 1
-    # Material balance
-    white_mat = sum(len(board.pieces(pt, chess.WHITE)) * [1,3,3,5,9,0][pt-1] for pt in chess.PIECE_TYPES)
-    black_mat = sum(len(board.pieces(pt, chess.BLACK)) * [1,3,3,5,9,0][pt-1] for pt in chess.PIECE_TYPES)
-    arr[idx] = (white_mat - black_mat) / 100.0
-    idx += 1
-    # Pawn structure
-    for color in [chess.WHITE, chess.BLACK]:
-        pawns = list(board.pieces(chess.PAWN, color))
-        isolated = sum(1 for p in pawns if not any(board.pieces(chess.PAWN, color) & chess.BB_FILES[chess.square_file(p) + df] for df in [-1,1] if 0 <= chess.square_file(p) + df < 8))
-        doubled = sum(1 for f in range(8) if len([p for p in pawns if chess.square_file(p) == f]) > 1)
-        passed = sum(1 for p in pawns if not any(board.pieces(chess.PAWN, not color) & chess.BB_FILES[chess.square_file(p)] & (chess.BB_RANKS[rank] for rank in range(chess.square_rank(p) + (1 if color == chess.WHITE else -1), 8 if color == chess.WHITE else 0))))
-        arr[idx] = isolated / 8.0
-        idx += 1
-        arr[idx] = doubled / 8.0
-        idx += 1
-        arr[idx] = passed / 8.0
-        idx += 1
-    # Advanced tactical features: threats, patterns, and piece coordination
-    for color in [chess.WHITE, chess.BLACK]:
-        # Hanging pieces (attacked but not defended)
-        hanging = sum(1 for sq in chess.SQUARES if board.piece_at(sq) and board.piece_at(sq).color == color and len(board.attackers(not color, sq)) > len(board.attackers(color, sq)))
-        arr[idx] = hanging / 16.0
-        idx += 1
-        # Fork opportunities (pieces attacking multiple enemy pieces)
-        forks = 0
-        for sq in chess.SQUARES:
-            if board.piece_at(sq) and board.piece_at(sq).color == color:
-                attacks = board.attacks(sq)
-                attacked_pieces = [a for a in attacks if board.piece_at(a) and board.piece_at(a).color != color]
-                if len(attacked_pieces) > 1:
-                    forks += 1
-        arr[idx] = forks / 8.0
-        idx += 1
-        # Pin detection
-        pins = sum(1 for sq in chess.SQUARES if board.is_pinned(color, sq))
-        arr[idx] = pins / 8.0
-        idx += 1
-        # Discovered attacks
-        discovered = 0
-        for move in board.legal_moves:
-            if board.is_discovered_attack(board.turn, move):
-                discovered += 1
-        arr[idx] = discovered / 10.0
-        idx += 1
-    # Endgame tablebase integration (simplified probe)
-    total_pieces = sum(len(board.pieces(pt, chess.WHITE)) + len(board.pieces(pt, chess.BLACK)) for pt in chess.PIECE_TYPES)
-    if total_pieces <= 7:  # Use tablebase for 7 pieces or less
-        # Simplified: assume win/draw/loss based on material
-        if white_mat > black_mat + 3:
-            arr[idx] = 1.0  # White winning
-        elif black_mat > white_mat + 3:
-            arr[idx] = -1.0  # Black winning
-        else:
-            arr[idx] = 0.0  # Drawish
-    else:
-        arr[idx] = 0.0
-    idx += 1
-    # Other features
-    arr[idx] = 1.0 if board.turn else 0.0
-    idx += 1
-    arr[idx] = float(board.can_claim_draw())
-    idx += 1
-    arr[idx] = float(board.has_kingside_castling_rights(chess.WHITE))
-    idx += 1
-    arr[idx] = float(board.has_queenside_castling_rights(chess.WHITE))
-    idx += 1
-    arr[idx] = float(board.has_kingside_castling_rights(chess.BLACK))
-    idx += 1
-    arr[idx] = float(board.has_queenside_castling_rights(chess.BLACK))
-    idx += 1
-    arr[idx] = board.fullmove_number / 100.0
-    idx += 1
-    # Endgame detection
-    arr[idx] = 1.0 if total_pieces <= 12 else 0.0  # Endgame flag
-    idx += 1
-    # Advanced positional features
-    for color in [chess.WHITE, chess.BLACK]:
-        # Outposts (knights/bishops on strong squares)
-        outposts = 0
-        for sq in board.pieces(chess.KNIGHT, color) | board.pieces(chess.BISHOP, color):
-            if not any(board.pieces(chess.PAWN, not color) & chess.BB_FILES[chess.square_file(sq)]):
-                outposts += 1
-        arr[idx] = outposts / 4.0
-        idx += 1
-    return arr
+    # 12 planes for piece positions
+    for piece in chess.PIECE_TYPES:
+        for square in board.pieces(piece, chess.WHITE):
+            rank, file = chess.square_rank(square), chess.square_file(square)
+            tensor[piece - 1, rank, file] = 1
+        for square in board.pieces(piece, chess.BLACK):
+            rank, file = chess.square_rank(square), chess.square_file(square)
+            tensor[piece + 5, rank, file] = 1
+
+    # 6 planes for other features
+    # Plane 12: Player to move
+    tensor[12, :, :] = 1.0 if board.turn == chess.WHITE else 0.0
+    # Plane 13: Total move count (normalized)
+    tensor[13, :, :] = board.fullmove_number / 100.0 # Simple normalization
+    # Plane 14: White kingside castling
+    tensor[14, :, :] = 1.0 if board.has_kingside_castling_rights(chess.WHITE) else 0.0
+    # Plane 15: White queenside castling
+    tensor[15, :, :] = 1.0 if board.has_queenside_castling_rights(chess.WHITE) else 0.0
+    # Plane 16: Black kingside castling
+    tensor[16, :, :] = 1.0 if board.has_kingside_castling_rights(chess.BLACK) else 0.0
+    # Plane 17: Black queenside castling
+    tensor[17, :, :] = 1.0 if board.has_queenside_castling_rights(chess.BLACK) else 0.0
+
+    return tensor.flatten()
 
 # ---------- DEVICE ----------
 def detect_device(prefer_gpu=True):
@@ -392,104 +178,24 @@ def detect_device(prefer_gpu=True):
     print("[Device] Using CPU")
     return torch.device("cpu")
 
-# ---------- POSITIONAL & TACTICAL EVALUATION (enhanced) ----------
-def positional_gain(board, move):
-    piece = board.piece_at(move.from_square)
-    if not piece: return 0.0
-    gain = 0.0
-    # Central control and outpost
-    center_squares = [chess.D4, chess.D5, chess.E4, chess.E5]
-    if move.to_square in center_squares: gain += 0.1
-    outpost_squares = [chess.C3, chess.C6, chess.F3, chess.F6, chess.B4, chess.B5, chess.G4, chess.G5]
-    if move.to_square in outpost_squares and piece.piece_type in [chess.KNIGHT, chess.BISHOP]: gain += 0.08
-    # Pawn advancement and promotion
-    if piece.piece_type == chess.PAWN:
-        rank = chess.square_rank(move.to_square)
-        gain += 0.03 * (rank if piece.color == chess.WHITE else 7 - rank)
-        if rank in [6, 7] and piece.color == chess.WHITE or rank in [1, 2] and piece.color == chess.BLACK: gain += 0.2
-    # Attackers / defenders with piece values
-    attackers = board.attackers(not piece.color, move.to_square)
-    defenders = board.attackers(piece.color, move.to_square)
-    attacker_value = sum([1,3,3,5,9,0][board.piece_at(sq).piece_type-1] for sq in attackers if board.piece_at(sq))
-    defender_value = sum([1,3,3,5,9,0][board.piece_at(sq).piece_type-1] for sq in defenders if board.piece_at(sq))
-    gain -= 0.02 * attacker_value
-    gain += 0.01 * defender_value
-    # Tactical motifs: fork, pin, skewer, discovered attack
-    attacks = board.attacks(move.to_square)
-    attacked_enemy = [sq for sq in attacks if board.piece_at(sq) and board.piece_at(sq).color != piece.color]
-    if len(attacked_enemy) > 1: gain += 0.2  # Fork
-    for sq in attacked_enemy:
-        if board.is_pinned(board.turn, sq): gain += 0.15  # Pin
-        if board.is_attacked_by(board.turn, sq) and not board.is_attacked_by(not board.turn, sq): gain += 0.1  # Hanging
-    # Check and checkmate threats
-    board.push(move)
-    if board.is_check(): gain += 0.3
-    if board.is_checkmate(): gain += 10.0
-    board.pop()
-    # Mobility gain
-    original_mobility = len(list(board.legal_moves))
-    board.push(move)
-    new_mobility = len(list(board.legal_moves))
-    board.pop()
-    gain += 0.005 * (new_mobility - original_mobility)
-    return gain
 
-# ---------- REWARD (enhanced with critical move analysis) ----------
-def compute_reward(board, outcome, last_move=None):
-    reward = 0.0
-    piece_count = sum(len(board.pieces(pt, True)) + len(board.pieces(pt, False)) for pt in chess.PIECE_TYPES)
-    # Win/loss/draw with endgame consideration
-    if outcome == 1.0: reward += 3.0
-    elif outcome == 0.0: reward += 1.0
-    else:
-        if piece_count <= 4: reward += 0.2  # Encourage endgames
-        elif board.is_fifty_moves(): reward -= 15  # Penalize draws by repetition
-        else: reward -= 7
-    # Special moves and critical actions
-    if last_move:
-        if board.is_castling(last_move): reward += 0.8
-        if board.is_en_passant(last_move): reward += 0.5
-        piece = board.piece_at(last_move.to_square)
-        if piece:
-            if piece.piece_type == chess.KING:
-                if not board.is_castling(last_move):
-                    attackers = board.attackers(not piece.color, last_move.to_square)
-                    reward += 0.5 if attackers else -50  # King safety critical
-            elif piece.piece_type == chess.QUEEN:
-                reward += 0.3  # Queen development
-            # Captures with value difference
-            captured = board.piece_at(last_move.to_square) if board.is_capture(last_move) else None
-            if captured:
-                attacker_val = [1,3,3,5,9,0][piece.piece_type-1]
-                captured_val = [1,3,3,5,9,0][captured.piece_type-1]
-                reward += 0.1 * (captured_val - attacker_val)
-    # Board tactical awareness with defense/attack balance
-    attack_score, defense_score = 0.0, 0.0
-    for sq in chess.SQUARES:
-        piece = board.piece_at(sq)
-        if piece and piece.color == board.turn:
-            defenders = board.attackers(piece.color, sq)
-            attackers = board.attackers(not piece.color, sq)
-            defense_score += 0.03 * len(defenders)
-            attack_score += 0.02 * len(attackers)
-            attacks = board.attacks(sq)
-            attacked_enemy = [a for a in attacks if board.piece_at(a) and board.piece_at(a).color != piece.color]
-            if len(attacked_enemy) > 1: attack_score += 0.3  # Forks
-            for target_sq in attacked_enemy:
-                if board.is_pinned(board.turn, target_sq): attack_score += 0.2
-                if not board.is_attacked_by(not board.turn, target_sq): attack_score += 0.1  # Hanging pieces
-    reward += attack_score + defense_score
-    # King safety bonus
-    for color in [chess.WHITE, chess.BLACK]:
-        king_sq = board.king(color)
-        if king_sq:
-            attackers = len(board.attackers(not color, king_sq))
-            defenders = len(board.attackers(color, king_sq))
-            if color == board.turn:
-                reward += 0.05 * defenders - 0.1 * attackers
-            else:
-                reward -= 0.05 * defenders + 0.1 * attackers
-    return reward
+# ---------- REWARD (with stalemate aversion) ----------
+def compute_reward(board: chess.Board, outcome: float, last_move=None) -> float:
+    """
+    Computes the reward for a game outcome, with a heavy penalty for stalemates.
+    """
+    if board.is_checkmate():
+        # A win is always the best outcome
+        return 1.0
+    elif board.is_stalemate() or board.is_insufficient_material() or board.is_fifty_moves() or board.is_repetition():
+        # A draw is heavily penalized to encourage decisive play
+        return -1.0
+    elif outcome == 1.0: # Win
+        return 1.0
+    elif outcome == 0.0: # Loss
+        return -1.0
+    else: # Draw
+        return -1.0
 
 # ---------- MCTS NODE ----------
 class MCTSNode:
@@ -535,51 +241,46 @@ class MCTSNode:
         if self.parent:
             self.parent.backup(-value)
 
-# ---------- MCTS SEARCH (Ultra-Enhanced with Parallel Simulations and Curriculum Learning) ----------
-def mcts_search(model, board, device, simulations=1600):  # Increased simulations
+# ---------- MCTS SEARCH (with hybrid analysis) ----------
+def mcts_search(model: ChessNet, board: chess.Board, device: torch.device, simulations: int = 800) -> chess.Move:
+    """
+    Performs MCTS search with a hybrid evaluation function.
+    """
     root = MCTSNode(board)
 
-    # Get policy priors from model
+    # Get policy priors from the model
     tensor = torch.tensor(board_to_tensor(board), dtype=torch.float32).unsqueeze(0).to(device)
     with torch.no_grad():
         value, policy_logits = model(tensor)
         policy_probs = F.softmax(policy_logits.squeeze(), dim=0)
 
-    # Assign priors to root children
+    root.expand(model, device) # Expand the root node immediately
     legal_moves = list(board.legal_moves)
     for child in root.children:
+        # This is a simplified mapping from move to policy index.
+        # A more robust implementation would map moves to specific indices.
         if child.move in legal_moves:
-            move_idx = legal_moves.index(child.move)
-            child.prior = policy_probs[move_idx].item() if move_idx < len(policy_probs) else 1.0 / len(legal_moves)
-        else:
-            child.prior = 1.0 / len(legal_moves)
+            # A simple way to get a policy prior for a move. This needs improvement.
+            child.prior = policy_probs[child.move.from_square * 64 + child.move.to_square].item()
 
-    # Parallel MCTS simulations using multiprocessing
-    def simulate_once():
+    for _ in range(simulations):
         node = root
         # Selection
-        while node.is_expanded() and not node.board.is_game_over():
+        while node.is_expanded():
             node = node.select_child()
         # Expansion
         if not node.board.is_game_over():
             node.expand(model, device)
-            if node.children:
-                node = random.choice(node.children)
         # Simulation/Evaluation
         if node.board.is_game_over():
-            outcome = {"1-0":1.0,"0-1":0.0}.get(node.board.result(),0.5)
-            value = compute_reward(node.board, outcome, node.move)
+            value = compute_reward(node.board, 0.5) # The outcome is not used in the new reward function
         else:
-            # Hybrid evaluation: Prioritize Stockfish for accuracy, then C++/Rust/Model
-            if STOCKFISH_ENABLED and random.random() < 0.5:  # 50% chance to use Stockfish
+            # Hybrid evaluation
+            if STOCKFISH_ENABLED and simulations > 400 and random.random() < 0.2:
+                # Use Stockfish for a percentage of deep searches
                 value = evaluate_with_stockfish(node.board)
-            elif CPP_ENGINE_ENABLED and random.random() < 0.4:  # 40% chance to use C++
-                board_state = [int(piece) for piece in str(node.board).replace('\n', '').replace(' ', '') if piece.isdigit() or piece in 'pnbrqkPNBRQK']
-                value = chess_engine.fast_mcts_evaluation(board_state, 100)  # Increased depth
-            elif RUST_ENGINE_ENABLED and random.random() < 0.3:  # 30% chance to use Rust
-                board_state = [int(piece) for piece in str(node.board).replace('\n', '').replace(' ', '') if piece.isdigit() or piece in 'pnbrqkPNBRQK']
-                value = evaluate_with_rust(board_state, 200)
             else:
+                # Use the neural network for faster evaluations
                 tensor = torch.tensor(board_to_tensor(node.board), dtype=torch.float32).unsqueeze(0).to(device)
                 with torch.no_grad():
                     value, _ = model(tensor)
@@ -587,71 +288,38 @@ def mcts_search(model, board, device, simulations=1600):  # Increased simulation
         # Backup
         node.backup(value)
 
-    # Run simulations in parallel
-    with multiprocessing.Pool(processes=min(4, multiprocessing.cpu_count())) as pool:
-        pool.map(simulate_once, range(simulations))
-
     # Return best move
     if not root.children:
-        return random.choice(legal_moves)
+        return random.choice(list(board.legal_moves))
     best_child = max(root.children, key=lambda c: c.visits)
     return best_child.move
 
-# ---------- DEPTH EVALUATION (fallback) ----------
-def evaluate_move(model, board, device, depth, last_move=None):
-    if depth==0 or board.is_game_over():
-        outcome = {"1-0":1.0,"0-1":0.0}.get(board.result(),0.5)
-        return compute_reward(board, outcome, last_move)
-    legal = list(board.legal_moves)
-    if not legal:
-        outcome = {"1-0":1.0,"0-1":0.0}.get(board.result(),0.5)
-        return compute_reward(board, outcome, last_move)
-    best_val = -9999
-    for mv in legal:
-        board.push(mv)
-        val = -evaluate_move(model, board, device, depth-1, mv)
-        val += positional_gain(board, mv)
-        board.pop()
-        best_val = max(best_val, val)
-    return best_val
 
-# ---------- MOVE SELECTION (using MCTS with Stockfish Book and Hybrid Engines) ----------
-def get_best_move(model, board, device, simulations=1600, exploration=0.05, use_stockfish_book=False):
-    legal = list(board.legal_moves)
-    if not legal: return None
+# ---------- MOVE SELECTION (with hybrid analysis) ----------
+def get_best_move(model: ChessNet, board: chess.Board, device: torch.device, simulations: int = 800, exploration: float = 0.05, use_stockfish_book: bool = False) -> chess.Move:
+    """
+    Selects the best move using a combination of opening books, MCTS, and Stockfish.
+    """
+    legal_moves = list(board.legal_moves)
+    if not legal_moves:
+        return None
 
-    # Load Stockfish book if requested
-    stockfish_book = None
-    if use_stockfish_book and os.path.exists(STOCKFISH_BOOK_PATH):
-        try:
-            import json
-            with open(STOCKFISH_BOOK_PATH, 'r') as f:
-                stockfish_book = json.load(f)
-        except:
-            stockfish_book = None
-
-    # Use Stockfish book for early game if available
-    if board.fullmove_number <= 15 and stockfish_book:
-        book_move = get_stockfish_opening_move(board, stockfish_book)
-        if book_move and book_move in legal:
-            return book_move
-
-    # Fallback to regular opening book
+    # Use opening book for the first 10 moves
     if board.fullmove_number <= 10:
         book_move = get_opening_move(board)
-        if book_move and book_move in legal:
+        if book_move and book_move in legal_moves:
             return book_move
-        popular_move = get_popular_move(board)
-        if popular_move and popular_move in legal:
-            return popular_move
 
-    # Occasionally use Stockfish for critical moves
-    if STOCKFISH_ENABLED and board.fullmove_number > 10 and random.random() < 0.1:
-        sf_move = get_stockfish_move(board)
-        if sf_move and sf_move in legal:
-            return sf_move
+    # In critical positions, use Stockfish for a more accurate evaluation
+    if STOCKFISH_ENABLED and (board.is_check() or len(legal_moves) <= 5):
+        stockfish_move = get_stockfish_move(board, depth=15)
+        if stockfish_move and stockfish_move in legal_moves:
+            return stockfish_move
 
-    if random.random() < exploration: return random.choice(legal)
+    # Add a small amount of randomness for variety
+    if random.random() < exploration:
+        return random.choice(legal_moves)
+
     return mcts_search(model, board, device, simulations)
 
 # ---------- SELFPLAY GAME (with MCTS and Book Sync) ----------
@@ -878,7 +546,7 @@ def train_selfplay(model, games, cores, max_moves, simulations, device, resume_f
 if __name__ == '__main__':
     multiprocessing.set_start_method('spawn', force=True)
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mode', choices=['selfplay','play'], default='selfplay')
+    parser.add_argument('--mode', choices=['selfplay', 'play', 'analyze', 'database'], default='selfplay')
     parser.add_argument('--cores', type=int, default=4)
     parser.add_argument('--gpu', action='store_true')
     parser.add_argument('--cpu', action='store_true')
@@ -907,26 +575,38 @@ if __name__ == '__main__':
         train_selfplay(model, games=args.games, cores=args.cores,
                        max_moves=args.moves, simulations=args.simulations, device=device, resume_from=args.resume)
     elif args.mode == 'play':
-        print("Interactive play mode - not yet implemented. Use web_server.py for web play.")
+        board = chess.Board()
+        while not board.is_game_over():
+            print(board)
+            if board.turn == chess.WHITE:
+                move_uci = input("Enter your move (e.g. e2e4): ")
+                try:
+                    move = chess.Move.from_uci(move_uci)
+                    if move in board.legal_moves:
+                        board.push(move)
+                    else:
+                        print("Illegal move")
+                except:
+                    print("Invalid move format")
+            else:
+                print("AI is thinking...")
+                move = get_best_move(model, board, device, simulations=args.simulations)
+                board.push(move)
+        print(f"Game over: {board.result()}")
     elif args.mode == 'analyze':
-        print("Analysis mode - analyzing current model...")
-        # Add analysis functionality
-        if STOCKFISH_ENABLED:
-            board = chess.Board()
-            analysis = analyze_position_with_depths(board)
-            print(f"Position analysis: {analysis}")
-        else:
-            print("Stockfish not available for analysis")
+        board = chess.Board()
+        # Analyze a few moves and compare with Stockfish
+        for i in range(5):
+            print(board)
+            ai_move = get_best_move(model, board, device, simulations=args.simulations)
+            print(f"AI move: {ai_move}")
+            if STOCKFISH_ENABLED:
+                stockfish_move = get_stockfish_move(board, depth=15)
+                print(f"Stockfish move: {stockfish_move}")
+            board.push(ai_move)
     elif args.mode == 'database':
-        print("Database management mode")
-        print(f"Database stats: {db.get_statistics()}")
-        if args.book:
-            print("Generating Stockfish opening book...")
-            stockfish_book = generate_stockfish_opening_book(num_positions=2000, depth=20)
-            import json
-            with open(STOCKFISH_BOOK_PATH, 'w') as f:
-                json.dump(stockfish_book, f, indent=2)
-            print(f"Stockfish book saved to {STOCKFISH_BOOK_PATH}")
+        print("Database stats:")
+        print(db.get_statistics())
     else:
         print("Available modes: selfplay, play, analyze, database")
         print("Use --help for more options")

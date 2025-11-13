@@ -11,7 +11,7 @@ import torch
 import os
 import json
 import threading
-from main import ChessNet, board_to_tensor, get_best_move, detect_device, MODEL_PATH
+from main import ChessNet, board_to_tensor, get_best_move, detect_device, MODEL_PATH, STOCKFISH_ENABLED
 from translations import get_text, get_available_languages, get_language_names
 
 # Import enhanced engines
@@ -61,14 +61,14 @@ def new_game():
     game_id = data.get('game_id', 'default')
     player_color = data.get('player_color', 'white')
     language = data.get('language', 'en')
-    
+
     games[game_id] = {
         'board': chess.Board(),
         'player_color': player_color,
         'language': language,
         'history': []
     }
-    
+
     return jsonify({
         'success': True,
         'game_id': game_id,
@@ -82,19 +82,19 @@ def make_move():
     data = request.json
     game_id = data.get('game_id', 'default')
     move_uci = data.get('move')
-    
+
     if game_id not in games:
         return jsonify({'success': False, 'error': 'Game not found'}), 404
-    
+
     game = games[game_id]
     board = game['board']
-    
+
     try:
         move = chess.Move.from_uci(move_uci)
         if move in board.legal_moves:
             board.push(move)
             game['history'].append(move_uci)
-            
+
             response = {
                 'success': True,
                 'fen': board.fen(),
@@ -102,7 +102,7 @@ def make_move():
                 'game_over': board.is_game_over(),
                 'result': board.result() if board.is_game_over() else None
             }
-            
+
             return jsonify(response)
         else:
             return jsonify({'success': False, 'error': 'Illegal move'}), 400
@@ -229,14 +229,14 @@ def handle_new_game(data):
     game_id = data.get('game_id', 'default')
     player_color = data.get('player_color', 'white')
     language = data.get('language', 'en')
-    
+
     games[game_id] = {
         'board': chess.Board(),
         'player_color': player_color,
         'language': language,
         'history': []
     }
-    
+
     emit('game_created', {
         'game_id': game_id,
         'fen': games[game_id]['board'].fen(),
@@ -248,20 +248,20 @@ def handle_make_move(data):
     """Handle move via WebSocket."""
     game_id = data.get('game_id', 'default')
     move_uci = data.get('move')
-    
+
     if game_id not in games:
         emit('error', {'message': 'Game not found'})
         return
-    
+
     game = games[game_id]
     board = game['board']
-    
+
     try:
         move = chess.Move.from_uci(move_uci)
         if move in board.legal_moves:
             board.push(move)
             game['history'].append(move_uci)
-            
+
             emit('move_made', {
                 'move': move_uci,
                 'fen': board.fen(),
@@ -279,21 +279,21 @@ def handle_ai_move(data):
     """Handle AI move request via WebSocket."""
     game_id = data.get('game_id', 'default')
     simulations = data.get('simulations', 400)
-    
+
     if game_id not in games:
         emit('error', {'message': 'Game not found'})
         return
-    
+
     game = games[game_id]
     board = game['board']
-    
+
     if board.is_game_over():
         emit('error', {'message': 'Game is already over', 'result': board.result()})
         return
-    
+
     # Emit thinking status
     emit('ai_thinking', {'message': 'AI is calculating...'})
-    
+
     try:
         # Get AI move in a separate thread to avoid blocking
         def calculate_move():
@@ -301,7 +301,7 @@ def handle_ai_move(data):
             if move:
                 board.push(move)
                 game['history'].append(move.uci())
-                
+
                 socketio.emit('ai_move_made', {
                     'move': move.uci(),
                     'fen': board.fen(),
@@ -311,7 +311,7 @@ def handle_ai_move(data):
                 }, room=request.sid)
             else:
                 socketio.emit('error', {'message': 'No legal moves available'}, room=request.sid)
-        
+
         thread = threading.Thread(target=calculate_move)
         thread.start()
     except Exception as e:
