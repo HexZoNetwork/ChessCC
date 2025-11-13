@@ -445,24 +445,46 @@ def compute_reward(board, outcome, last_move=None):
         if piece_count <= 4: reward += 0.2  # Encourage endgames
         elif board.is_fifty_moves(): reward -= 15  # Penalize draws by repetition
         else: reward -= 7
+
+    # Aggressive play rewards
+    if board.is_check():
+        reward += 0.75  # Bonus for putting the opponent in check
+
+    center_squares = [chess.D4, chess.E4, chess.D5, chess.E5]
+    for sq in center_squares:
+        piece = board.piece_at(sq)
+        if piece and piece.color == board.turn:
+            reward += 0.2 # Bonus for controlling the center
+
     # Special moves and critical actions
     if last_move:
         if board.is_castling(last_move): reward += 0.8
         if board.is_en_passant(last_move): reward += 0.5
-        piece = board.piece_at(last_move.to_square)
-        if piece:
-            if piece.piece_type == chess.KING:
+
+        # Create a copy of the board before the last move to analyze it
+        board_before_move = board.copy()
+        board_before_move.pop()
+
+        attacker_piece = board_before_move.piece_at(last_move.from_square)
+
+        if attacker_piece:
+            if attacker_piece.piece_type == chess.KING:
                 if not board.is_castling(last_move):
-                    attackers = board.attackers(not piece.color, last_move.to_square)
-                    reward += 0.5 if attackers else -50  # King safety critical
-            elif piece.piece_type == chess.QUEEN:
+                    attackers = board.attackers(not attacker_piece.color, last_move.to_square)
+                    reward += 0.5 if not attackers else -50
+            elif attacker_piece.piece_type == chess.QUEEN:
                 reward += 0.3  # Queen development
+
             # Captures with value difference
-            captured = board.piece_at(last_move.to_square) if board.is_capture(last_move) else None
-            if captured:
-                attacker_val = [1,3,3,5,9,0][piece.piece_type-1]
-                captured_val = [1,3,3,5,9,0][captured.piece_type-1]
-                reward += 0.1 * (captured_val - attacker_val)
+            if board.is_capture(last_move):
+                captured_piece = board_before_move.piece_at(last_move.to_square)
+                if captured_piece:
+                    attacker_val = [1,3,3,5,9,0][attacker_piece.piece_type-1]
+                    captured_val = [1,3,3,5,9,0][captured_piece.piece_type-1]
+                    reward += 0.1 * (captured_val - attacker_val)
+                    if captured_piece.piece_type in [chess.QUEEN, chess.ROOK]:
+                        reward += 0.5 # Extra bonus for capturing major pieces
+
     # Board tactical awareness with defense/attack balance
     attack_score, defense_score = 0.0, 0.0
     for sq in chess.SQUARES:
@@ -505,11 +527,12 @@ class MCTSNode:
     def is_expanded(self):
         return len(self.children) > 0
 
-    def select_child(self, c_puct=1.4):
+    def select_child(self, c_puct=1.4, alpha=-float('inf'), beta=float('inf')):
         best_score = -float('inf')
         best_child = None
         for child in self.children:
             if child.visits == 0:
+                # If a child has not been visited, it's selected immediately
                 return child
             q = child.value / child.visits
             u = c_puct * child.prior * (self.visits ** 0.5) / (1 + child.visits)
@@ -517,6 +540,11 @@ class MCTSNode:
             if score > best_score:
                 best_score = score
                 best_child = child
+
+            # Alpha-beta pruning
+            alpha = max(alpha, best_score)
+            if beta <= alpha:
+                break # Beta cutoff
         return best_child
 
     def expand(self, model, device):

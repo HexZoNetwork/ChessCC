@@ -1,318 +1,347 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Chess AI AlphaCC - Ultra Complex Neural Network</title>
-    <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            padding: 20px;
-        }
-
-        .container {
-            background: white;
-            border-radius: 20px;
-            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
-            padding: 30px;
-            max-width: 1200px;
-            width: 100%;
-        }
-
-        .header {
-            text-align: center;
-            margin-bottom: 30px;
-        }
-
-        .header h1 {
-            color: #667eea;
-            font-size: 2.5em;
-            margin-bottom: 10px;
-        }
-
-        .header p {
-            color: #666;
-            font-size: 1.1em;
-        }
-
-        .game-container {
-            display: grid;
-            grid-template-columns: 1fr 400px;
-            gap: 30px;
-            margin-top: 30px;
-        }
-
-        .board-container {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-        }
-
-        #board {
-            width: 500px;
-            max-width: 100%;
-        }
-
-        .controls {
-            background: #f8f9fa;
-            border-radius: 15px;
-            padding: 25px;
-        }
-
-        .control-group {
-            margin-bottom: 20px;
-        }
-
-        .control-group label {
-            display: block;
-            margin-bottom: 8px;
-            color: #333;
-            font-weight: 600;
-        }
-
-        .control-group select,
-        .control-group input {
-            width: 100%;
-            padding: 12px;
-            border: 2px solid #e0e0e0;
-            border-radius: 8px;
-            font-size: 1em;
-            transition: border-color 0.3s;
-        }
-
-        .control-group select:focus,
-        .control-group input:focus {
-            outline: none;
-            border-color: #667eea;
-        }
-
-        .btn {
-            width: 100%;
-            padding: 15px;
-            border: none;
-            border-radius: 8px;
-            font-size: 1.1em;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.3s;
-            margin-bottom: 10px;
-        }
-
-        .btn-primary {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-        }
-
-        .btn-primary:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
-        }
-
-        .btn-secondary {
-            background: #6c757d;
-            color: white;
-        }
-
-        .btn-secondary:hover {
-            background: #5a6268;
-        }
-
-        .btn-success {
-            background: #28a745;
-            color: white;
-        }
-
-        .btn-success:hover {
-            background: #218838;
-        }
-
-        .status {
-            background: #e3f2fd;
-            border-left: 4px solid #2196f3;
-            padding: 15px;
-            border-radius: 8px;
-            margin-bottom: 20px;
-        }
-
-        .status h3 {
-            color: #1976d2;
-            margin-bottom: 8px;
-        }
-
-        .status p {
-            color: #555;
-            margin: 5px 0;
-        }
-
-        .move-history {
-            background: white;
-            border: 2px solid #e0e0e0;
-            border-radius: 8px;
-            padding: 15px;
-            max-height: 200px;
-            overflow-y: auto;
-        }
-
-        .move-history h4 {
-            color: #333;
-            margin-bottom: 10px;
-        }
-
-        .move-item {
-            padding: 5px 10px;
-            margin: 3px 0;
-            background: #f8f9fa;
-            border-radius: 5px;
-            font-family: monospace;
-        }
-
-        .thinking {
-            display: none;
-            text-align: center;
-            padding: 15px;
-            background: #fff3cd;
-            border-radius: 8px;
-            margin: 15px 0;
-        }
-
-        .thinking.active {
-            display: block;
-        }
-
-        .thinking .spinner {
-            display: inline-block;
-            width: 20px;
-            height: 20px;
-            border: 3px solid #f3f3f3;
-            border-top: 3px solid #667eea;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-            margin-right: 10px;
-        }
-
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-
-        .game-over {
-            display: none;
-            background: #d4edda;
-            border: 2px solid #28a745;
-            border-radius: 8px;
-            padding: 20px;
-            text-align: center;
-            margin: 15px 0;
-        }
-
-        .game-over.active {
-            display: block;
-        }
-
-        .game-over h3 {
-            color: #155724;
-            margin-bottom: 10px;
-        }
-
-        @media (max-width: 968px) {
-            .game-container {
-                grid-template-columns: 1fr;
-            }
-
-            #board {
-                width: 100%;
-            }
-        }
-
-        .footer {
-            text-align: center;
-            margin-top: 30px;
-            color: #666;
-            font-size: 0.9em;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" sizes="32x32" href="https://web.telegram.org/k/assets/img/favicon-16x16.png?v=jw3mK7G9Ry" data-href="https://web.telegram.org/k/assets/img/favicon-32x32.png?v=jw3mK7G9Ry">
+<title>HexZo Payment</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body {
+    font-family: 'Poppins', sans-serif;
+    margin: 0;
+    background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+    color: #fff;
+    overflow-x: hidden;
+}
+#adu {
+    background: linear-gradient(90deg, #4a90e2, #357ABD);
+    border: none;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 18px;
+    color: white;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+#adu:hover {
+    background: linear-gradient(90deg, #357ABD, #4a90e2);
+    transform: scale(1.05);
+}
+#nmlg {
+    font-weight: 500;
+    font-size: 14px;
+    padding: 0 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#sldw {
+    -webkit-appearance: none;
+    height: 4px;
+    background: rgba(255,255,255,0.2);
+    border-radius: 2px;
+}
+#sldw::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    background: #4a90e2;
+    border-radius: 2px;
+    cursor: pointer;
+}
+#sldw::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    background: #4a90e2;
+    border-radius: 2px;
+    cursor: pointer;
+}
+#sldw::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    background: #4a90e2;
+    border-radius: 50%;
+    cursor: pointer;
+}
+#sldw::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    background: #4a90e2;
+    border-radius: 50%;
+    cursor: pointer;
+}
+.byr {
+    background: rgba(28, 37, 65, 0.85);
+    margin: 16px;
+    padding: 16px;
+    border-radius: 14px;
+    transition: transform 0.28s, box-shadow 0.28s, opacity 0.45s ease;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(18px);
+}
+.byr.ncl {
+    opacity: 1;
+    transform: translateY(0);
+}
+.byr:hover {
+    transform: scale(1.02);
+    background: rgba(36, 59, 107, 0.95);
+    box-shadow: 0 8px 18px rgba(0,0,0,0.45);
+}
+.kpl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.inf {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.log {
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.log img {
+    max-width: 100%;
+    height: auto;
+    object-fit: contain;
+}
+.nm {
+    font-weight: 600;
+    font-size: 16px;
+}
+.det {
+    display: none;
+    margin-top: 12px;
+    background: #0b132b;
+    border-radius: 10px;
+    padding: 12px;
+    transition: max-height 0.32s ease, opacity 0.32s ease;
+    overflow: hidden;
+}
+.det.aktf {
+    display: block;
+}
+.tmb1 {
+    padding: 8px 14px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 600;
+    background: #00c6ff;
+    color: white;
+    margin-top: 8px;
+    transition: background 0.25s, transform 0.18s;
+}
+.tmb1:hover {
+    background: #0096cc;
+    transform: translateY(-2px);
+}
+.qr {
+    width: 90%;
+    height: auto;
+    max-width: 280px;
+    display: block;
+    margin: 14px auto;
+    border-radius: 10px;
+    box-shadow: 0 0 15px rgba(0, 198, 255, 0.6);
+}
+.lps {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0,0,0,0.6);
+    justify-content: center;
+    align-items: center;
+    z-index: 1001;
+    padding: 20px;
+}
+.lps.show {
+    display: flex;
+}
+.pop {
+    left: -5%;
+    right: 0;
+    background: rgba(28, 37, 65, 0.92);
+    padding: 20px;
+    border-radius: 12px;
+    text-align: center;
+    position: relative;
+    border: 1px solid rgba(0,198,255,0.08);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.5);
+    max-width: 420px;
+    width: 100%;
+    color: #eaf6ff;
+}
+.tmb2 {
+    background: #ff3b3b;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: bold;
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    cursor: pointer;
+}
+.tmb2:hover {
+    background: #cc2d2d;
+}
+.klr {
+    display: block;
+    width: 90%;
+    margin: 24px auto;
+    padding: 14px;
+    border: none;
+    border-radius: 12px;
+    background: #00c6ff;
+    color: #002033;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    text-align: center;
+    transition: transform 0.18s, background 0.25s;
+    opacity: 0;
+}
+.klr.ncl {
+    opacity: 1;
+}
+.klr:hover {
+    background: #0096cc;
+    transform: translateY(-3px);
+}
+.kput {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 20px;
+    background: rgba(28, 37, 65, 0.8);
+    border-bottom: 2px solid #00c8ff;
+    backdrop-filter: blur(5px);
+    opacity: 0;
+}
+.kput img {
+    width: 52px;
+    height: 52px;
+    border-radius: 12px;
+    box-shadow: 0 0 12px #00c8ff;
+}
+h2 {
+    margin: 0;
+    font-weight: 600;
+}
+#bgr {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    background: #0b132b;
+}
+#ld {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: #0b132b;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-direction: column;
+    z-index: 3000;
+    color: #fff;
+}
+.spn {
+    border: 6px solid rgba(255, 255, 255, 0.12);
+    border-top: 6px solid #00c6ff;
+    border-radius: 50%;
+    width: 70px;
+    height: 70px;
+    animation: ptr 1s linear infinite;
+    margin-bottom: 15px;
+}
+@keyframes ptr {0% {transform: rotate(0deg);}100% {transform: rotate(360deg);}}
+.textld {
+    font-size: 22px;
+    font-weight: bold;
+    color: #00c6ff;
+    text-shadow: 0 0 8px #00c8ff;
+}
+#msik {
+    position: fixed;
+    width: 400px;
+    left: 0;
+    right: 0;
+    margin-left: auto;
+    margin-right: auto;
+    bottom: 20px;
+    background: rgba(20, 20, 20, 0.85);
+    padding: 12px 20px;
+    border-radius: 20px;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    z-index: 1000;
+    backdrop-filter: blur(10px);
+    animation: fadeIn 0.8s ease forwards;
+}
+#msik button {
+    background: linear-gradient(135deg, #4a90e2, #357ABD);
+    border: none;
+    padding: 10px;
+    border-radius: 30%;
+    cursor: pointer;
+    font-size: 16px;
+    color: #fff;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+    transition: all 0.3s ease;
+}
+#msik button:hover {
+    transform: scale(1.12);
+    box-shadow: 0 6px 15px rgba(0,0,0,0.45);
+}
+@keyframes fadeIn {from{opacity:0;transform:translateY(20px);}to{opacity:1;transform:translateY(0);}}
+</style>
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <h1>⚔️ Chess AI AlphaCC</h1>
-            <p>Ultra Complex Neural Network with MCTS + ConvNet + Opening Book</p>
-        </div>
-
-        <div class="game-container">
-            <div class="board-container">
-                <div id="board"></div>
-                <div class="thinking" id="thinking">
-                    <div class="spinner"></div>
-                    <span id="thinking-text">AI is thinking...</span>
-                </div>
-                <div class="game-over" id="game-over">
-                    <h3>Game Over!</h3>
-                    <p id="game-result"></p>
-                </div>
-            </div>
-
-            <div class="controls">
-                <div class="status">
-                    <h3>Game Status</h3>
-                    <p><strong>Turn:</strong> <span id="turn">White</span></p>
-                    <p><strong>Moves:</strong> <span id="move-count">0</span></p>
-                </div>
-
-                <div class="control-group">
-                    <label for="language">Language / Idioma / 语言</label>
-                    <select id="language">
-                        <option value="en">English</option>
-                        <option value="es">Español</option>
-                        <option value="fr">Français</option>
-                        <option value="de">Deutsch</option>
-                        <option value="zh">中文</option>
-                        <option value="ru">Русский</option>
-                        <option value="ar">العربية</option>
-                        <option value="ja">日本語</option>
-                        <option value="pt">Português</option>
-                        <option value="it">Italiano</option>
-                    </select>
-                </div>
-
-                <div class="control-group">
-                    <label for="player-color">Play As</label>
-                    <select id="player-color">
-                        <option value="white">White</option>
-                        <option value="black">Black</option>
-                    </select>
-                </div>
-
-                <div class="control-group">
-                    <label for="ai-strength">AI Strength (Simulations)</label>
-                    <input type="range" id="ai-strength" min="100" max="1000" value="400" step="100">
-                    <span id="strength-value">400</span>
-                </div>
-
-                <button class="btn btn-primary" onclick="newGame()">New Game</button>
-                <button class="btn btn-success" onclick="requestAIMove()">AI Move</button>
-                <button class="btn btn-secondary" onclick="undoMove()">Undo Move</button>
-
-                <div class="move-history">
-                    <h4>Move History</h4>
-                    <div id="history"></div>
-                </div>
-            </div>
-        </div>
-
-        <div class="footer">
-            <p>Powered by PyTorch, MCTS, and Stockfish API | Open Source Chess AI</p>
-        </div>
+<canvas id="bgr"></canvas>
+<div id="ld"><div class="spn"></div><div class="textld">HexLoading..</div></div>
+<header class="kput"><img src="https://i.ibb.co.com/kVGBwMbx/file.png" alt="HexZo Logo"><div><h2>HexZo Payment</h2><small>Safest • Trusted • Fastest</small></div></header>
+<div id="wdhbyr"></div>
+<button class="klr" onclick="hbgin()">✅ Send Bukti Pay</button>
+<div class="lps" id="lps" onclick="ttplps(event)">
+    <div class="pop">
+        <button class="tmb2" id="closeLps">Tutup</button>
+        <h3>QRIS Payment</h3>
+        <img id="lpsImg" src="https://i.ibb.co/LDvPNKjf/Qris.jpg" alt="QRIS Code" class="qr">
+        <button class="tmb1" id="lpsDownload">Save Qr</button>
     </div>
+</div>
+<div id="msik">
+    <button id="prev">⏮</button>
+    <button id="play">▶️</button>
+    <button id="next">⏭</button>
+    <div id="nmlg">HexZ</div>
+    <input type="range" id="sldw" value="0">
+</div>
+<script src="{{ url_for('static', filename='js/scripts.js') }}" defer></script>
+</body>
+</html>

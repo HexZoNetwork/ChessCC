@@ -1,9 +1,9 @@
 """
 JSON Training Database for Chess AI AlphaCC
 Handles storage and retrieval of training data with Stockfish analysis
-Supports fast loading, querying, and integration with training pipeline
+Supports fast loading, querying, and integration with a training pipeline
 """
-
+import chess.pgn
 import json
 import os
 import chess
@@ -43,7 +43,7 @@ class TrainingDatabase:
                 "total_positions": 0,
                 "last_updated": datetime.now().isoformat(),
                 "stockfish_depth": self.analysis_depth,
-                "features": ["fen", "board_tensor", "move", "reward", "stockfish_eval", "stockfish_move", "game_id", "move_number"]
+                "features": ["fen", "board_tensor", "move", "reward", "stockfish_eval", "stockfish_top_moves", "game_id", "move_number"]
             }
             self._save_metadata()
 
@@ -79,7 +79,7 @@ class TrainingDatabase:
     ) -> bool:
         """
         Save a complete game to the database with optional Stockfish analysis.
-        
+
         Args:
             game_id: Unique identifier for the game
             positions: List of board states (FEN or dict)
@@ -107,7 +107,7 @@ class TrainingDatabase:
                 "move_number": i + 1,
                 "timestamp": datetime.now().isoformat(),
                 "stockfish_eval": None,
-                "stockfish_move": None,
+                "stockfish_top_moves": None,
                 "depth": self.analysis_depth if analyze_with_stockfish else 0
             }
 
@@ -116,13 +116,13 @@ class TrainingDatabase:
                 try:
                     board = chess.Board(fen)
                     sf_eval = evaluate_with_stockfish(board)
-                    sf_move = get_stockfish_move(board)
+                    sf_top_moves = get_stockfish_move(board, top_moves=3)
                     entry["stockfish_eval"] = float(sf_eval)
-                    entry["stockfish_move"] = sf_move.uci() if sf_move else None
+                    entry["stockfish_top_moves"] = [move.uci() for move in sf_top_moves] if sf_top_moves else None
                 except Exception as e:
                     print(f"Stockfish analysis failed for position {i}: {e}")
                     entry["stockfish_eval"] = 0.0
-                    entry["stockfish_move"] = None
+                    entry["stockfish_top_moves"] = None
 
             game_data.append(entry)
 
@@ -132,6 +132,37 @@ class TrainingDatabase:
         self._save_data()
         return True
 
+    def import_pgn_file(self, pgn_file: str, board_to_tensor_func):
+        """
+        Import a PGN file into the training database.
+
+        Args:
+            pgn_file: Path to the PGN file
+            board_to_tensor_func: Function to convert board to tensor
+        """
+        with open(pgn_file) as pgn:
+            while True:
+                game = chess.pgn.read_game(pgn)
+                if game is None:
+                    break
+
+                game_id = game.headers.get("Event", "") + "_" + game.headers.get("Date", "")
+                board = game.board()
+                positions = []
+                for move in game.mainline_moves():
+                    board.push(move)
+                    positions.append(board.copy())
+
+                # For simplicity, assign a reward of 1.0 for a win, 0.5 for a draw, and 0.0 for a loss
+                result = game.headers.get("Result")
+                if result == "1-0":
+                    rewards = [1.0] * len(positions)
+                elif result == "0-1":
+                    rewards = [0.0] * len(positions)
+                else:
+                    rewards = [0.5] * len(positions)
+
+                self.save_game_data(game_id, positions, board_to_tensor_func, rewards)
     def load_training_data(
         self,
         num_samples: Optional[int] = None,
@@ -140,12 +171,12 @@ class TrainingDatabase:
     ) -> Tuple[List[np.ndarray], List[float]]:
         """
         Load training data for model training.
-        
+
         Args:
             num_samples: Maximum number of samples to load
             filter_by_reward: Tuple (min_reward, max_reward) to filter
             include_stockfish_analysis: Only load positions with Stockfish data
-            
+
         Returns:
             tensors: List of board tensors
             rewards: Corresponding rewards (enhanced with Stockfish if available)
@@ -154,23 +185,23 @@ class TrainingDatabase:
             return [], []
 
         filtered_data = self.data.copy()
-        
+
         # Apply filters
         if include_stockfish_analysis:
             filtered_data = [d for d in filtered_data if d["stockfish_eval"] is not None]
-        
+
         if filter_by_reward:
             min_r, max_r = filter_by_reward
             filtered_data = [d for d in filtered_data if min_r <= d["reward"] <= max_r]
-        
+
         if num_samples:
             filtered_data = filtered_data[:num_samples]
 
         tensors = [np.array(d["board_tensor"]) for d in filtered_data]
         rewards = []
-        
+
         for d in filtered_data:
-            # Combine AI reward with Stockfish evaluation for better training signal
+            # Combine AI reward with Stockfish evaluation for a better training signal
             ai_reward = d["reward"]
             sf_eval = d["stockfish_eval"] or 0.0
             combined_reward = (ai_reward + sf_eval * 0.7) / 2.0  # Weighted combination
@@ -187,12 +218,12 @@ class TrainingDatabase:
     ) -> List[Dict]:
         """
         Query positions from the database.
-        
+
         Args:
             fen_pattern: Partial FEN to match
             game_id: Specific game ID
             min_reward, max_reward: Reward range
-            
+
         Returns:
             List of matching position dictionaries
         """
@@ -215,47 +246,47 @@ class TrainingDatabase:
     ) -> Dict[str, Dict]:
         """
         Analyze a batch of FEN positions with Stockfish.
-        
+
         Args:
             fens: List of FEN strings
             depth: Stockfish analysis depth
             batch_size: Process in batches to avoid API limits
-            
+
         Returns:
             Dictionary of FEN -> analysis results
         """
         results = {}
         self.stockfish.depth = depth
-        
+
         for i in range(0, len(fens), batch_size):
             batch = fens[i:i + batch_size]
             for fen in batch:
                 try:
                     board = chess.Board(fen)
                     eval_score = evaluate_with_stockfish(board)
-                    best_move = get_stockfish_move(board)
-                    
+                    top_moves = get_stockfish_move(board, top_moves=3)
+
                     results[fen] = {
                         "evaluation": float(eval_score),
-                        "best_move": best_move.uci() if best_move else None,
+                        "top_moves": [move.uci() for move in top_moves] if top_moves else None,
                         "depth": depth,
                         "analyzed_at": datetime.now().isoformat()
                     }
-                    
-                    # Update existing entries in database
+
+                    # Update existing entries in the database
                     for entry in self.data:
                         if entry["fen"] == fen and entry["stockfish_eval"] is None:
                             entry["stockfish_eval"] = float(eval_score)
-                            entry["stockfish_move"] = best_move.uci() if best_move else None
+                            entry["stockfish_top_moves"] = [move.uci() for move in top_moves] if top_moves else None
                             entry["depth"] = depth
-                            
+
                 except Exception as e:
                     print(f"Analysis failed for {fen}: {e}")
                     results[fen] = {"error": str(e)}
-            
+
             # Save updated data after each batch
             self._save_data()
-        
+
         # Save analysis results separately
         analysis_file = STOCKFISH_ANALYSIS_FILE
         if os.path.exists(analysis_file):
@@ -265,7 +296,7 @@ class TrainingDatabase:
             results = existing
         with open(analysis_file, 'w') as f:
             json.dump(results, f, indent=2)
-        
+
         return results
 
     def generate_training_set_from_games(
@@ -276,44 +307,44 @@ class TrainingDatabase:
     ) -> Tuple[List[np.ndarray], List[float]]:
         """
         Generate a balanced training set from stored games.
-        
+
         Args:
             num_games: Number of games to sample from
             positions_per_game: Positions to sample per game
             stockfish_analysis: Include Stockfish-enhanced rewards
-            
+
         Returns:
             tensors, enhanced_rewards
         """
         if self.metadata["total_games"] == 0:
             print("No games in database. Run selfplay first.")
             return [], []
-        
+
         # Sample games
         game_ids = list(set(d["game_id"] for d in self.data))
         sampled_games = random.sample(game_ids, min(num_games, len(game_ids)))
-        
+
         all_tensors = []
         all_rewards = []
-        
+
         for game_id in sampled_games:
             game_positions = [d for d in self.data if d["game_id"] == game_id]
             sampled_positions = random.sample(game_positions, min(positions_per_game, len(game_positions)))
-            
+
             for pos in sampled_positions:
                 all_tensors.append(np.array(pos["board_tensor"]))
-                
+
                 # Enhanced reward calculation
                 ai_reward = pos["reward"]
                 sf_eval = pos["stockfish_eval"] or 0.0
                 move_number = pos["move_number"]
-                
+
                 # Curriculum: higher weight on critical positions
                 curriculum_weight = 1.0 + (move_number / 50.0) * 0.5  # Increase weight for later moves
-                
+
                 enhanced_reward = ai_reward * curriculum_weight + sf_eval * 0.3
                 all_rewards.append(enhanced_reward)
-        
+
         return all_tensors, all_rewards
 
     def clear_database(self):
@@ -332,12 +363,12 @@ class TrainingDatabase:
         """Get database statistics."""
         games_per_id = {}
         rewards_by_game = defaultdict(list)
-        
+
         for entry in self.data:
             game_id = entry["game_id"]
             games_per_id[game_id] = games_per_id.get(game_id, 0) + 1
             rewards_by_game[game_id].append(entry["reward"])
-        
+
         stats = {
             "total_positions": len(self.data),
             "total_games": self.metadata["total_games"],
@@ -347,7 +378,7 @@ class TrainingDatabase:
             "games_distribution": {k: v for k, v in games_per_id.items() if v > 0},
             "reward_variance": np.var([d["reward"] for d in self.data]) if self.data else 0
         }
-        
+
         return stats
 
     def export_to_json(self, output_file: str = "exported_training_data.json"):
@@ -378,7 +409,7 @@ if __name__ == "__main__":
     print("Chess Training Database Initialized")
     print(f"Database path: {DB_DIR}")
     print(f"Current stats: {db.get_statistics()}")
-    
+
     # Example: Generate sample data (for testing)
     # Note: This requires a board_to_tensor function from main.py
     pass

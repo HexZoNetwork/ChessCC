@@ -63,7 +63,8 @@ class ChessCLI:
                 thinking_time = time.time() - start_time
 
                 if move:
-                    print(".3f"                    board.push(move)
+                    print(f"🤖 AI plays {move.uci()} (in {thinking_time:.3f}s)")
+                    board.push(move)
                 else:
                     print("❌ AI couldn't find a move")
                     break
@@ -114,7 +115,8 @@ class ChessCLI:
         with torch.no_grad():
             value, policy = self.model(tensor)
         ai_eval = value.item()
-        print(".3f"
+        print(f"🤖 AI evaluation: {ai_eval:.3f}")
+
         # Stockfish analysis
         if self.stockfish_analyst:
             print("🎣 Stockfish Analysis:")
@@ -126,12 +128,17 @@ class ChessCLI:
             ai_move = get_best_move(self.model, board, self.device, simulations=400)
             sf_move = get_stockfish_move(board)
 
-            print("
-🤖 AI best move:"            print("🎣 Stockfish best move:"            if ai_move and sf_move:
+            print(f"
+🤖 AI best move: {ai_move.uci() if ai_move else 'None'}")
+            print(f"🎣 Stockfish best move: {sf_move.uci() if sf_move else 'None'}")
+
+            if ai_move and sf_move:
                 comparison = compare_ai_moves_to_stockfish(board, [ai_move])
                 if str(ai_move.uci()) in comparison:
                     quality = comparison[ai_move.uci()]['quality_score']
-                    print(".3f"        else:
+                    print(f"
+📊 AI move quality: {quality:.3f}")
+        else:
             print("⚠️  Stockfish analysis not available")
 
     def analyze_game(self, pgn_file=None, moves_list=None):
@@ -159,7 +166,9 @@ class ChessCLI:
             analysis = analyze_game_improvements(moves, chess.WHITE)  # Analyze white's play
             total_mistakes = sum(data.get('mistake_severity', 0) for data in analysis.values())
 
-            print(".1f"            print("Top mistakes:")
+            print(f"
+📉 Total mistake severity: {total_mistakes:.1f}")
+            print("Top mistakes:")
             sorted_mistakes = sorted(
                 [(k, v) for k, v in analysis.items() if v.get('mistake_severity', 0) > 0],
                 key=lambda x: x[1]['mistake_severity'],
@@ -168,7 +177,8 @@ class ChessCLI:
 
             for move_num, data in sorted_mistakes:
                 print(f"  Move {move_num}: {data['actual_move']} (should play {data.get('best_move', 'unknown')})")
-                print(".3f"        else:
+                print(f"    Severity: {data.get('mistake_severity', 0):.3f}")
+        else:
             print("⚠️  Game analysis requires Stockfish")
 
     def train_info(self):
@@ -185,18 +195,26 @@ class ChessCLI:
         # Database stats
         db_stats = db.get_statistics()
         print("
-📚 Training Database:"        print(f"  Total positions: {db_stats['total_positions']:,}")
+📚 Training Database:")
+        print(f"  Total positions: {db_stats['total_positions']:,}")
         print(f"  Total games: {db_stats['total_games']}")
-        print(".1f"        print(".3f"        print(f"  Positions with Stockfish: {db_stats['positions_with_stockfish']:,}")
+        print(f"  Avg positions/game: {db_stats['avg_positions_per_game']:.1f}")
+        print(f"  Avg reward: {db_stats['avg_reward']:.3f}")
+        print(f"  Positions with Stockfish: {db_stats['positions_with_stockfish']:,}")
 
         # Model file info
         if os.path.exists(MODEL_PATH):
             mod_time = datetime.fromtimestamp(os.path.getmtime(MODEL_PATH))
             file_size = os.path.getsize(MODEL_PATH) / (1024 * 1024)  # MB
             print("
-💾 Model File:"            print(".1f"        else:
+💾 Model File:")
+            print(f"  Last modified: {mod_time.strftime('%Y-%m-%d %H:%M:%S')}")
+            print(f"  File size: {file_size:.1f} MB")
+        else:
             print("
-💾 Model File: Not found"    def benchmark(self, positions=100, simulations=400):
+💾 Model File: Not found")
+
+    def benchmark(self, positions=100, simulations=400):
         """Benchmark AI performance."""
         print(f"🏁 Benchmarking AI performance ({positions} positions, {simulations} simulations)...")
 
@@ -209,6 +227,7 @@ class ChessCLI:
 
         total_time = 0
         total_moves = 0
+        total_quality_score = 0
 
         for i, fen in enumerate(test_positions * (positions // len(test_positions) + 1))[:positions]:
             board = chess.Board(fen)
@@ -216,11 +235,18 @@ class ChessCLI:
                 continue
 
             start_time = time.time()
-            move = get_best_move(self.model, board, self.device, simulations=simulations)
+            ai_move = get_best_move(self.model, board, self.device, simulations=simulations)
             elapsed = time.time() - start_time
 
             total_time += elapsed
             total_moves += 1
+
+            if self.stockfish_analyst:
+                sf_move = get_stockfish_move(board)
+                if ai_move and sf_move:
+                    comparison = compare_ai_moves_to_stockfish(board, [ai_move])
+                    if str(ai_move.uci()) in comparison:
+                        total_quality_score += comparison[ai_move.uci()]['quality_score']
 
             if (i + 1) % 10 == 0:
                 print(f"  Processed {i + 1}/{positions} positions...")
@@ -228,9 +254,61 @@ class ChessCLI:
         if total_moves > 0:
             avg_time = total_time / total_moves
             moves_per_second = 1 / avg_time
+            avg_quality_score = total_quality_score / total_moves if self.stockfish_analyst else "N/A"
             print("
-📈 Benchmark Results:"            print(".3f"            print(".1f"        else:
+📈 Benchmark Results:")
+            print(f"  Average time per move: {avg_time:.3f}s")
+            print(f"  Moves per second: {moves_per_second:.1f}")
+            if self.stockfish_analyst:
+                print(f"  Average quality score: {avg_quality_score:.3f}")
+        else:
             print("❌ No valid positions to benchmark")
+
+    def run_tournament(self, players, num_games):
+        """Run a tournament between different players."""
+        print(f"🏆 Starting tournament with {len(players)} players for {num_games} games...")
+        scores = {player: 0 for player in players}
+
+        for i in range(num_games):
+            for p1 in players:
+                for p2 in players:
+                    if p1 == p2:
+                        continue
+
+                    board = chess.Board()
+                    while not board.is_game_over():
+                        if board.turn == chess.WHITE:
+                            move = self._get_player_move(p1, board)
+                        else:
+                            move = self._get_player_move(p2, board)
+
+                        if move:
+                            board.push(move)
+                        else:
+                            break
+
+                    result = board.result()
+                    if result == "1-0":
+                        scores[p1] += 1
+                    elif result == "0-1":
+                        scores[p2] += 1
+                    else:
+                        scores[p1] += 0.5
+                        scores[p2] += 0.5
+
+        print("
+🏁 Tournament Results:")
+        for player, score in scores.items():
+            print(f"  {player}: {score}")
+
+    def _get_player_move(self, player, board):
+        """Get a move from a player."""
+        if player == "ai":
+            return get_best_move(self.model, board, self.device, simulations=400)
+        elif player.startswith("stockfish_"):
+            depth = int(player.split("_")[1])
+            return get_stockfish_move(board, depth=depth)
+        return None
 
     def database_management(self, command, **kwargs):
         """Manage the training database."""
@@ -239,7 +317,8 @@ class ChessCLI:
             print("📊 Database Statistics:")
             for key, value in stats.items():
                 if isinstance(value, float):
-                    print(".3f"                else:
+                    print(f"  {key}: {value:.3f}")
+                else:
                     print(f"  {key}: {value}")
 
         elif command == 'clear':
@@ -278,7 +357,7 @@ class ChessCLI:
 
 def main():
     parser = argparse.ArgumentParser(description="Chess AI AlphaCC - Enhanced CLI")
-    parser.add_argument('command', choices=['play', 'analyze', 'game', 'train', 'benchmark', 'db'],
+    parser.add_argument('command', choices=['play', 'analyze', 'game', 'train', 'benchmark', 'db', 'tournament'],
                        help='Command to execute')
     parser.add_argument('--fen', help='FEN string for analysis')
     parser.add_argument('--pgn', help='PGN file for game analysis')
@@ -292,6 +371,9 @@ def main():
     parser.add_argument('--db-fen', help='FEN pattern for database query')
     parser.add_argument('--db-game-id', help='Game ID for database query')
     parser.add_argument('--db-num', type=int, default=100, help='Number of positions for batch analysis')
+    parser.add_argument('--tournament-players', nargs='+', default=['ai', 'stockfish_10'], help='Players for the tournament')
+    parser.add_argument('--tournament-games', type=int, default=10, help='Number of games for the tournament')
+
 
     args = parser.parse_args()
 
@@ -332,6 +414,10 @@ def main():
             cli.database_management(args.db_command, **kwargs)
         else:
             print("❌ Specify database command with --db-command")
+
+    elif args.command == 'tournament':
+        cli.run_tournament(args.tournament_players, args.tournament_games)
+
 
 if __name__ == "__main__":
     main()
